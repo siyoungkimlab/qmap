@@ -48,7 +48,9 @@ for x in items:
 
 ## How Lilac schedules (why jobs pend while GPUs sit idle)
 
-1. **Keep walltime at 6 h or less (`#time=6h`).** Lab-owned host pools (Pavletich lj/ll04/ln07-10, Pe'er ll01-03, Quaid ly, ...) lend their idle hosts only to jobs with a run limit of 360 min or less (`bresources -g -l` shows `LOAN_POLICIES ... DURATION[360]`). `#time=48h` locks you out of them.
+1. **Keep walltime *under* 6 h — ask `#time=359m`, never `6h`.** Lab-owned host pools (Pavletich lj/ll04/ln07-10, Pe'er ll01-03, Quaid ly, ...) lend their idle hosts only to jobs under `DURATION[360]` (`bresources -g -l`), and **that bound is strict: 360 min is refused, 359 min is lent.** `#time=6h` emits `-W 6:00` = 360 and silently costs you 16 A100 hosts (`lj01`-`lj09`, `lk01`-`lk02`, `ll01`-`ll05`, 64 GPUs), with pending reason `Host is reserved to honor SLA guarantees` naming them. Measured 2026-11-04: 188 baseline tasks at `-W 6:00` sat 100% pending for 19 h without ever touching a pool host; `bmod -W 5:59` put 64 of them on all 16 within minutes. `#time=48h` locks you out entirely.
+
+   Keep any comment on its own line above `#time=`, or it is appended to the `#BSUB -W` line and LSF rejects the job. The loan takes a few minutes to appear, so don't judge it after 90 s — confirm by reading a running task's own `RUNLIMIT` (`bjobs -l "JOB[i]"`).
 2. **A100 and V100 hosts are exclusive.** `lshosts -l lj01` shows `RESOURCES: (gpu !A100)`, so LSF sends a job there only if it explicitly asks for `A100`, and that includes CPU-only jobs. Plain templates never land on lj/ll/lc/lz/lk/ld/lv. Use the A100 templates or `--constraint A100`.
 3. **There are no CPU-only nodes.** `cpuqueue` uses the free cores of the GPU hosts. Analysis that needs no GPU (boonza sites/sitemap/solute) should go to cpuqueue so it doesn't hold GPUs.
 4. **Per-host-group slot limits** (`limit1107` = 56, `limit1103` = 112, ...) and the array's own `%N` concurrency also cap how many tasks run at once.
@@ -74,7 +76,7 @@ busers -w $USER; bqueues -w; bhosts -gpu -w             # load overall
 ## Changing jobs in place (no resubmission)
 
 ```bash
-bmod -W 6:00 JOBID                                   # walltime of the PENDING tasks (unlocks the loaner pools)
+bmod -W 5:59 JOBID                                   # walltime of the PENDING tasks (unlocks the loaner pools; 6:00 does NOT)
 bmod -R "select[A100] span[hosts=1] rusage[mem=8]" "JOBID[a-b]"   # move pending tasks to A100 hosts
                                                      # (-R replaces the whole string: keep span and rusage)
 bmod -J "%400" JOBID                                 # raise the array's concurrency limit

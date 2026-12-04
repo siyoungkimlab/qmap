@@ -48,7 +48,19 @@ for x in items:
 
 ## How Lilac schedules (why jobs pend while GPUs sit idle)
 
-1. **Keep walltime *under* 6 h — ask `#time=359m`, never `6h`.** Lab-owned host pools (Pavletich lj/ll04/ln07-10, Pe'er ll01-03, Quaid ly, ...) lend their idle hosts only to jobs under `DURATION[360]` (`bresources -g -l`), and **that bound is strict: 360 min is refused, 359 min is lent.** `#time=6h` emits `-W 6:00` = 360 and silently costs you 16 A100 hosts (`lj01`-`lj09`, `lk01`-`lk02`, `ll01`-`ll05`, 64 GPUs), with pending reason `Host is reserved to honor SLA guarantees` naming them. Measured 2026-11-04: 188 baseline tasks at `-W 6:00` sat 100% pending for 19 h without ever touching a pool host; `bmod -W 5:59` put 64 of them on all 16 within minutes. `#time=48h` locks you out entirely.
+1. **Keep walltime at or under 350 min — ask `#time=350m`, never `359m` or `6h`.** Lab-owned host pools (Pavletich lj/ll04/ln07-10, Pe'er ll01-03, Quaid ly, ...) lend their idle hosts only to jobs under `DURATION[360]` (`bresources -g -l`), and **the enforced edge is 10 min below the number that config line prints: measured 2026-12-03, `-W 5:50` (350) is lent, `-W 5:51` (351) is refused, and so are 355 and 359.** Anything over 350 silently costs you ~20 A100 hosts (`lj01`-`lj10`, `lk01`-`lk02`, `ll01`-`ll05`, `ll07`, ~80 GPUs). `#time=48h` locks you out entirely.
+
+   **The pending reason does not mention walltime, so do not trust it.** At `-W 5:59` it read `Affinity resource requirement cannot be met because there are not enough processor units ... 12 hosts`, which sends you to `-n`, host cores, `blimits`, `busers` and `brsvs` — all dead ends, because those hosts were `ok`, healthy, with 0 jobs and 112-128 free slots. The tell is that **the same job with a short `-W` starts on them instantly.** Bisect the edge with the real `-n`/`-R`/`-gpu` shape and a trivial payload instead of reading a number:
+
+   ```bash
+   for w in 5:00 5:50 5:51 5:59; do
+     bsub -n 12 -q gpuqueue -R "select[A100] span[hosts=1]" \
+       -gpu "num=1:mode=exclusive_process" -W $w -m "lj01 ll01" \
+       -o /dev/null "hostname; sleep 5"
+   done
+   ```
+
+   Count idle GPUs before blaming the cluster (`bhosts -gpu -w`, A100 rows at `NJOBS 0`): a round running count beside dozens of idle GPUs means a policy is excluding you. Measured 2026-12-03 (CAMK2 Boltz-2 library, job 146500): 289 tasks at `-W 5:59` pinned at exactly 50 running for 10 min with 80 A100 GPUs idle; `bmod -W 5:50` reached 114 running on 31 hosts in 45 s. The earlier 2026-11-04 measurement on the same pools put the edge at 359, so re-measure rather than carrying a number forward.
 
    Keep any comment on its own line above `#time=`, or it is appended to the `#BSUB -W` line and LSF rejects the job. The loan takes a few minutes to appear, so don't judge it after 90 s — confirm by reading a running task's own `RUNLIMIT` (`bjobs -l "JOB[i]"`).
 2. **A100 and V100 hosts are exclusive.** `lshosts -l lj01` shows `RESOURCES: (gpu !A100)`, so LSF sends a job there only if it explicitly asks for `A100`, and that includes CPU-only jobs. Plain templates never land on lj/ll/lc/lz/lk/ld/lv. Use the A100 templates or `--constraint A100`.
@@ -76,7 +88,7 @@ busers -w $USER; bqueues -w; bhosts -gpu -w             # load overall
 ## Changing jobs in place (no resubmission)
 
 ```bash
-bmod -W 5:59 JOBID                                   # walltime of the PENDING tasks (unlocks the loaner pools; 6:00 does NOT)
+bmod -W 5:50 JOBID                                   # walltime of the PENDING tasks (unlocks the loaner pools; 351+ does NOT)
 bmod -R "select[A100] span[hosts=1] rusage[mem=8]" "JOBID[a-b]"   # move pending tasks to A100 hosts
                                                      # (-R replaces the whole string: keep span and rusage)
 bmod -J "%400" JOBID                                 # raise the array's concurrency limit

@@ -41,7 +41,7 @@ for x in items:
 
 | Template | Queue | What it's for |
 |---|---|---|
-| `Lilac_1GPU_4h` | gpuqueue, 8 cores, 1 GPU, 4 h | MD on any free card except A100/V100 |
+| `Lilac_1GPU_4h` | gpuqueue, 8 cores, 1 GPU, 4 h | MD on any free card except A100/V100 — those are exclusive, see §2; add `--constraint` to include them |
 | `Lilac_A100_1GPU_4h` | gpuqueue, 12 cores, A100, 4 h | MD on A100 hosts |
 | `Lilac_CPU_6h` | cpuqueue, 8 cores, 6 h | analysis without a GPU, on regular hosts |
 | `Lilac_A100_CPU_6h` | cpuqueue, 8 cores, A100 hosts, 6 h | analysis without a GPU, on the often-idle A100 hosts |
@@ -63,7 +63,9 @@ for x in items:
    Count idle GPUs before blaming the cluster (`bhosts -gpu -w`, A100 rows at `NJOBS 0`): a round running count beside dozens of idle GPUs means a policy is excluding you. Measured 2026-12-03 (CAMK2 Boltz-2 library, job 146500): 289 tasks at `-W 5:59` pinned at exactly 50 running for 10 min with 80 A100 GPUs idle; `bmod -W 5:50` reached 114 running on 31 hosts in 45 s. The earlier 2026-11-04 measurement on the same pools put the edge at 359, so re-measure rather than carrying a number forward.
 
    Keep any comment on its own line above `#time=`, or it is appended to the `#BSUB -W` line and LSF rejects the job. The loan takes a few minutes to appear, so don't judge it after 90 s — confirm by reading a running task's own `RUNLIMIT` (`bjobs -l "JOB[i]"`).
-2. **A100 and V100 hosts are exclusive.** `lshosts -l lj01` shows `RESOURCES: (gpu !A100)`, so LSF sends a job there only if it explicitly asks for `A100`, and that includes CPU-only jobs. Plain templates never land on lj/ll/lc/lz/lk/ld/lv. Use the A100 templates or `--constraint A100`.
+2. **A100 and V100 hosts are exclusive.** `lsf.cluster.lila` lists them as `(gpu !A100)` and `(!V100)`, and `lshosts -l lj01` shows the same: the leading `!` means LSF sends a job there only if it explicitly asks for that resource, CPU-only jobs included. Plain templates never land on lj/ll/lc/lz/lk/ld/lv. Use the A100 templates, or name the cards you will accept with `--constraint 'select[A100||A40]'` (no spaces).
+
+   This is quiet and expensive, so measure rather than assume a card mix. Measured 2026-12-03 (CAMK2 SIRAH library, job 146538) on `Lilac_1GPU_4h`: 57 tasks sat on Quadro, A40 and 2080 Ti hosts while **137 A100 GPUs were completely idle** (40/40 at 40 GB, 97/107 at 80 GB); `bmod -R "select[A100||A40] span[hosts=1]" 146538` reached 178 running on A100 and A40 in 90 s, nothing killed. Count idle GPUs per model with `bhosts -gpu -w` (`NJOBS == 0`) before believing a low concurrency is the cluster being busy -- and note the pending reason blames processor units here too, exactly as it does for the walltime bound.
 3. **There are no CPU-only nodes.** `cpuqueue` uses the free cores of the GPU hosts. Analysis that needs no GPU (boonza sites/sitemap/solute) should go to cpuqueue so it doesn't hold GPUs.
 4. **Per-host-group slot limits** (`limit1107` = 56, `limit1103` = 112, ...) and the array's own `%N` concurrency also cap how many tasks run at once.
 5. **`boonza md` initialises CUDA even when its run is already finished.** A rerun of a whole pipeline (swim → md → ...) therefore needs a GPU. For analysis-only reruns, write a job file without swim/md.
